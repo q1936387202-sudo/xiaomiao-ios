@@ -25,20 +25,28 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "15.0"
+
+    # 关键修正：XcodeGen 没有 target 级的 resources: 键。
+    # 资源必须放在 sources 里，用 buildPhase: resources 指定。
+    # type: folder 会生成 folder reference（蓝色文件夹），保持目录结构。
     sources:
       - path: XiaomiaoReplica
         excludes:
           - "Resources/**"
-    resources:
-      # 8 个本地 H5 游戏：必须用 folder 保持 h5/<game>/index.html 的目录结构
+
+      # 8 个本地 H5 游戏：整目录作为一个 folder reference 打包
+      # Bundle 里路径保持 h5/<game>/index.html
       - path: XiaomiaoReplica/Resources/h5
         type: folder
-      # 数据文件要落在 Bundle 根目录
+        buildPhase: resources
+
+      # 数据文件：单独文件，落在 Bundle 根目录
       - path: XiaomiaoReplica/Resources/apps.json
+        buildPhase: resources
+
       - path: XiaomiaoReplica/Resources/agents.json
-      # lottie 动画（可选）
-      - path: XiaomiaoReplica/Resources/lottie
-        type: folder
+        buildPhase: resources
+
     info:
       path: XiaomiaoReplica/Info.plist
       properties:
@@ -64,7 +72,6 @@ targets:
         NSPhotoLibraryAddUsageDescription: 保存处理后的图片到相册
         NSCameraUsageDescription: 拍摄图片进行处理
         NSMicrophoneUsageDescription: 录制音频
-        NSFaceIDUsageDescription: 用于快速解锁
         NSAppleMusicUsageDescription: 播放音频内容
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
