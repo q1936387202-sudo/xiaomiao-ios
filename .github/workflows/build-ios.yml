@@ -5,6 +5,10 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# Release 需要写权限，否则 403 Resource not accessible by integration
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Build unsigned IPA
@@ -21,12 +25,10 @@ jobs:
           xcodebuild -version
           echo "=== Swift ==="
           swift --version
-          echo "=== 工程结构 ==="
-          find . -maxdepth 2 -type d | head -30
           echo "=== Swift 文件数 ==="
-          find . -name "*.swift" | wc -l
+          find . -name "*.swift" -not -path "./build/*" | wc -l
           echo "=== 资源文件数 ==="
-          find XiaomiaoReplica/Resources -type f 2>/dev/null | wc -l
+          find XiaomiaoReplica/Resources -type f | wc -l
 
       - name: Install XcodeGen
         run: |
@@ -37,17 +39,8 @@ jobs:
         run: |
           cd "$GITHUB_WORKSPACE"
           xcodegen generate --spec project.yml
-          ls -la
-          echo "=== 生成结果 ==="
-          xcodebuild -list -project XiaomiaoReplica.xcodeproj
-
-      - name: Verify resources bundled
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          echo "=== h5 目录 ==="
-          ls -1 XiaomiaoReplica/Resources/h5/ || true
-          echo "=== json ==="
-          ls -lh XiaomiaoReplica/Resources/*.json || true
+          echo "=== 检查资源是否进了 Copy Bundle Resources ==="
+          grep -A3 -B1 "h5" XiaomiaoReplica.xcodeproj/project.pbxproj | head -40 || true
 
       - name: Build (no codesign)
         run: |
@@ -67,10 +60,9 @@ jobs:
             ONLY_ACTIVE_ARCH=NO \
             ARCHS="arm64" \
             VALIDATE_PRODUCT=NO \
-            build 2>&1 | tee build.log | tail -120
+            build 2>&1 | tee build.log | tail -100
 
-      - name: Package IPA
-        if: success()
+      - name: Verify bundle + package IPA
         run: |
           cd "$GITHUB_WORKSPACE"
           APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" -type d | head -1)
@@ -80,27 +72,44 @@ jobs:
             exit 1
           fi
 
-          echo "=== Bundle 内容抽查 ==="
-          ls -la "$APP_PATH" | head -20
-          echo "--- h5 ---"
-          ls -1 "$APP_PATH/h5" 2>/dev/null || echo "❌ h5 没打进去"
-          echo "--- json ---"
-          ls -lh "$APP_PATH"/*.json 2>/dev/null || echo "❌ json 没打进去"
+          echo "=== Bundle 根目录 ==="
+          ls -la "$APP_PATH"
 
+          echo "=== h5 检查 ==="
+          if [ -d "$APP_PATH/h5" ]; then
+            echo "✅ h5 存在"
+            ls -1 "$APP_PATH/h5"
+            echo "文件数: $(find "$APP_PATH/h5" -type f | wc -l)"
+          else
+            echo "::error::h5 没打进去"
+            exit 1
+          fi
+
+          echo "=== json 检查 ==="
+          if [ -f "$APP_PATH/apps.json" ] && [ -f "$APP_PATH/agents.json" ]; then
+            echo "✅ apps.json  $(stat -f%z "$APP_PATH/apps.json") 字节"
+            echo "✅ agents.json $(stat -f%z "$APP_PATH/agents.json") 字节"
+          else
+            echo "::error::json 没打进去"
+            exit 1
+          fi
+
+          echo "=== 打包 IPA ==="
+          rm -rf Payload
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           zip -qry "XiaomiaoReplica-unsigned.ipa" Payload
           ls -lh *.ipa
+          echo "IPA 大小: $(stat -f%z XiaomiaoReplica-unsigned.ipa) 字节"
 
       - name: Upload artifact
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: XiaomiaoReplica-ipa
           path: XiaomiaoReplica-unsigned.ipa
           retention-days: 30
 
-      - name: Upload build log on failure
+      - name: Upload build log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -109,23 +118,24 @@ jobs:
           retention-days: 7
 
       - name: Create Release
-        if: success() && github.ref == 'refs/heads/main'
+        if: success()
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v2.0.${{ github.run_number }}
           name: 小喵工具大师 iOS v2.0.${{ github.run_number }}
           body: |
-            ## 小喵工具大师 iOS 复刻 v2.0.${{ github.run_number }}
+            ## 小喵工具大师 iOS 复刻
 
-            完整复刻原版 Android v1.3.7：
-            - 93 个网页微应用（7 大分类）
-            - 712 个智能体
-            - 8 个本地 H5 游戏（完全离线）
-            - AI 图像：擦水印 / 无损放大 / 抠图 / 换脸（百度 AI）
+            完整复刻原版 Android v1.3.7 (com.xiaomiao.toolmaster)
+
+            - **93 个网页微应用**（7 大分类，实测 86 个存活）
+            - **712 个智能体**（1foo / 腾讯元器数据源，可拉 system_prompt）
+            - **8 个本地 H5 游戏**（完全离线，three.js 已本地化）
+            - **AI 图像**：擦水印 / 无损放大 / 抠图 / 换脸（百度 AI）
+
+            未签名 IPA，需自签安装（SideStore / TrollStore / AltStore）。
 
             构建时间：${{ github.event.head_commit.timestamp }}
           files: XiaomiaoReplica-unsigned.ipa
           draft: false
           prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
