@@ -1,0 +1,131 @@
+name: Build iOS
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-14
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show environment
+        run: |
+          echo "=== Xcode ==="
+          xcodebuild -version
+          echo "=== Swift ==="
+          swift --version
+          echo "=== 工程结构 ==="
+          find . -maxdepth 2 -type d | head -30
+          echo "=== Swift 文件数 ==="
+          find . -name "*.swift" | wc -l
+          echo "=== 资源文件数 ==="
+          find XiaomiaoReplica/Resources -type f 2>/dev/null | wc -l
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen || true
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          xcodegen generate --spec project.yml
+          ls -la
+          echo "=== 生成结果 ==="
+          xcodebuild -list -project XiaomiaoReplica.xcodeproj
+
+      - name: Verify resources bundled
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          echo "=== h5 目录 ==="
+          ls -1 XiaomiaoReplica/Resources/h5/ || true
+          echo "=== json ==="
+          ls -lh XiaomiaoReplica/Resources/*.json || true
+
+      - name: Build (no codesign)
+        run: |
+          set -o pipefail
+          cd "$GITHUB_WORKSPACE"
+          xcodebuild \
+            -project XiaomiaoReplica.xcodeproj \
+            -scheme XiaomiaoReplica \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            ONLY_ACTIVE_ARCH=NO \
+            ARCHS="arm64" \
+            VALIDATE_PRODUCT=NO \
+            build 2>&1 | tee build.log | tail -120
+
+      - name: Package IPA
+        if: success()
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" -type d | head -1)
+          echo "APP: $APP_PATH"
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::没找到 .app"
+            exit 1
+          fi
+
+          echo "=== Bundle 内容抽查 ==="
+          ls -la "$APP_PATH" | head -20
+          echo "--- h5 ---"
+          ls -1 "$APP_PATH/h5" 2>/dev/null || echo "❌ h5 没打进去"
+          echo "--- json ---"
+          ls -lh "$APP_PATH"/*.json 2>/dev/null || echo "❌ json 没打进去"
+
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry "XiaomiaoReplica-unsigned.ipa" Payload
+          ls -lh *.ipa
+
+      - name: Upload artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: XiaomiaoReplica-ipa
+          path: XiaomiaoReplica-unsigned.ipa
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 7
+
+      - name: Create Release
+        if: success() && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.${{ github.run_number }}
+          name: 小喵工具大师 iOS v2.0.${{ github.run_number }}
+          body: |
+            ## 小喵工具大师 iOS 复刻 v2.0.${{ github.run_number }}
+
+            完整复刻原版 Android v1.3.7：
+            - 93 个网页微应用（7 大分类）
+            - 712 个智能体
+            - 8 个本地 H5 游戏（完全离线）
+            - AI 图像：擦水印 / 无损放大 / 抠图 / 换脸（百度 AI）
+
+            构建时间：${{ github.event.head_commit.timestamp }}
+          files: XiaomiaoReplica-unsigned.ipa
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

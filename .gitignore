@@ -1,0 +1,28 @@
+# 构建产物
+build/
+DerivedData/
+Payload/
+*.ipa
+*.xcarchive
+*.dSYM
+
+# SPM
+.build/
+.swiftpm/
+Package.resolved
+
+# Xcode 用户态
+*.xcuserstate
+xcuserdata/
+*.xcworkspace/xcuserdata/
+
+# 日志
+*.log
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# Python（逆向脚本）
+__pycache__/
+*.pyc
